@@ -6,6 +6,7 @@ import android.os.StatFs
 import android.provider.OpenableColumns
 import com.example.aiassistant.data.remote.OpenAiClient
 import com.example.aiassistant.util.ArchiveExtractor
+import com.example.aiassistant.util.ArchiveFormat
 import com.example.aiassistant.util.ImportFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -15,9 +16,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
@@ -44,6 +47,8 @@ object SpeechModels {
     const val ASR_ARCHIVE_SIZE = 520_516_278L
     const val ASR_ARCHIVE_SHA256 = "1da8b737ecc5e29f36759a4460c754863e7c919a4ba325aea187331fbfc83274"
     const val ASR_MIN_FREE_BYTES = 1_550_000_000L
+    /** 流式解压到 staging 只需约 800MB（只解出 model + tokens，不生成完整副本）。 */
+    const val ASR_IMPORT_MIN_FREE_BYTES = 850_000_000L
 }
 
 data class KwsModelPaths(
@@ -112,10 +117,12 @@ class SpeechModelManager(
 
     fun asrTestWav(): File = File(testDir, "asr_test.wav")
 
-    fun hasAsrModel(): Boolean {
-        val model = File(asrDir, SpeechModels.ASR_MODEL)
-        val tokens = File(asrDir, SpeechModels.ASR_TOKENS)
-        val marker = File(asrDir, SpeechModels.ASR_MARKER)
+    fun hasAsrModel(): Boolean = validateAsrDir(asrDir)
+
+    private fun validateAsrDir(dir: File): Boolean {
+        val model = File(dir, SpeechModels.ASR_MODEL)
+        val tokens = File(dir, SpeechModels.ASR_TOKENS)
+        val marker = File(dir, SpeechModels.ASR_MARKER)
         if (!model.isFile || model.length() < 500_000_000L) return false
         if (!tokens.isFile || tokens.length() < 10_000L) return false
         if (!marker.isFile) return false
@@ -168,9 +175,11 @@ class SpeechModelManager(
      */
     suspend fun downloadAsrModel(onProgress: (Float) -> Unit) {
         withContext(Dispatchers.IO) {
+            root.mkdirs()
             val free = runCatching { StatFs(root.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
             if (free < SpeechModels.ASR_MIN_FREE_BYTES) {
-                throw IOException("存储空间不足：下载并解压需要约 1.5GB 可用空间，请清理后再试")
+                val freeMb = free / (1024 * 1024)
+                throw IOException("存储空间不足：下载并解压需要约 1.5GB 可用空间，当前仅 ${freeMb}MB，请清理后再试")
             }
             val cache = File(context.cacheDir, "speech_models").apply { mkdirs() }
             val part = File(cache, "${SpeechModels.ASR_MODEL_ID}.tar.bz2.part")
@@ -233,105 +242,111 @@ class SpeechModelManager(
                 throw IOException("语音模型校验失败，请重试或改用本地导入")
             }
             try {
-                installAsrFromArchive(part)
+                part.inputStream().use { input ->
+                    installAsrFromStream(input, ArchiveFormat.TAR_BZ2)
+                }
             } finally {
                 part.delete()
             }
         }
     }
 
-    /** 从用户选择的 zip / tar.bz2 压缩包导入 ASR 模型（支持 content:// 与内置选择器的 file://）。 */
+    /** 从用户选择的 zip / tar.bz2 压缩包导入 ASR 模型（直接流式解压，不复制整个压缩包/不生成完整解压副本）。 */
     suspend fun importAsrArchive(uri: Uri) {
         withContext(Dispatchers.IO) {
+            root.mkdirs()
             val displayName = queryDisplayName(uri)
-            val nameSuffix = ImportFiles.archiveSuffix(displayName)
-            val cache = File(context.cacheDir, "speech_models").apply { mkdirs() }
-            val stamp = System.currentTimeMillis()
-            var temp: File? = null
-            try {
-                if (nameSuffix != null) {
-                    val file = File(cache, "import_$stamp$nameSuffix")
-                    temp = file
-                    copyUriToFile(uri, file)
-                } else {
+            val input = openUriStream(uri)
+            BufferedInputStream(input, 64 * 1024).use { buffered ->
+                val format = ArchiveExtractor.formatFromName(displayName) ?: run {
                     // 车机/第三方文件管理器可能不返回文件名或扩展名：按文件头识别压缩格式
-                    val probe = File(cache, "import_$stamp.tmp")
-                    temp = probe
-                    copyUriToFile(uri, probe)
-                    val detected = ImportFiles.detectArchiveSuffix(ImportFiles.readHeader(probe))
-                        ?: throw IllegalArgumentException("仅支持 .zip、.tar.bz2、.tar.gz 模型压缩包")
-                    val renamed = File(cache, "import_$stamp$detected")
-                    if (probe.renameTo(renamed)) {
-                        temp = renamed
-                    } else {
-                        throw IOException("重命名临时文件失败")
-                    }
-                }
-                installAsrFromArchive(temp)
-            } finally {
-                temp?.delete()
+                    buffered.mark(8)
+                    val header = ByteArray(4)
+                    val n = buffered.read(header)
+                    buffered.reset()
+                    ArchiveExtractor.formatFromHeader(if (n > 0) header.copyOf(n) else null)
+                } ?: throw IllegalArgumentException("仅支持 .zip、.tar.bz2、.tar.gz 模型压缩包")
+                installAsrFromStream(buffered, format)
             }
         }
     }
 
-    private fun copyUriToFile(uri: Uri, dest: File) {
+    private fun openUriStream(uri: Uri): InputStream {
         if (uri.scheme == "file") {
             val src = uri.path?.let { File(it) } ?: throw IOException("文件路径无效")
             if (!src.isFile) throw IOException("文件不存在或不可读")
-            src.inputStream().use { input ->
-                FileOutputStream(dest).use { out -> input.copyTo(out, 64 * 1024) }
-            }
-            return
+            return src.inputStream()
         }
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(dest).use { out -> input.copyTo(out, 64 * 1024) }
-        } ?: throw IOException("无法读取所选文件")
+        return context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选文件")
     }
 
-    private fun installAsrFromArchive(archive: File) {
-        val stamp = System.currentTimeMillis()
-        val extractDir = File(context.cacheDir, "asr_extract_$stamp").apply {
-            deleteRecursively()
-            mkdirs()
+    /**
+     * 流式解压安装 FireRedASR2 CTC：只解出 model*.onnx 与 tokens.txt 直接写入 filesDir 下的 staging，
+     * 再在同一文件系统内替换 asr 目录。避免旧实现“压缩包复制 + 完整解压 + 再复制 model”约 2–3GB 峰值空间。
+     */
+    private fun installAsrFromStream(input: InputStream, format: ArchiveFormat) {
+        root.mkdirs()
+        val free = runCatching { StatFs(root.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (free < SpeechModels.ASR_IMPORT_MIN_FREE_BYTES) {
+            val freeMb = free / (1024 * 1024)
+            throw IOException("存储空间不足：解压安装模型需要约 850MB 可用空间，当前仅 ${freeMb}MB，请清理后再试")
         }
-        val staging = File(context.cacheDir, "asr_staging_$stamp").apply {
-            deleteRecursively()
-            mkdirs()
-        }
+        val staging = File(root, "asr.staging")
+        val backup = File(root, "asr.old")
+        staging.deleteRecursively()
+        if (!staging.mkdirs()) throw IOException("无法创建模型临时目录，请检查存储空间")
         try {
-            ArchiveExtractor.extract(archive, extractDir)
-            val found = findAsrFiles(extractDir)
-                ?: throw IOException("压缩包中未找到 FireRedASR2 CTC 模型文件（需要 model*.onnx 与 tokens.txt）")
-            copyFile(found.model, File(staging, SpeechModels.ASR_MODEL))
-            copyFile(found.tokens, File(staging, SpeechModels.ASR_TOKENS))
-            File(staging, SpeechModels.ASR_MARKER).writeText(SpeechModels.ASR_MODEL_ID, Charsets.UTF_8)
-            if (asrDir.exists()) asrDir.deleteRecursively()
-            root.mkdirs()
-            if (!staging.renameTo(asrDir)) {
-                staging.copyRecursively(asrDir, overwrite = true)
+            val extracted = try {
+                ArchiveExtractor.extractSelected(input, format, staging) { base ->
+                    val lower = base.lowercase()
+                    lower == SpeechModels.ASR_TOKENS || (lower.startsWith("model") && lower.endsWith(".onnx"))
+                }
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: IOException) {
+                throw IOException("解压失败：${e.message ?: "压缩包损坏或不完整"}", e)
             }
-            if (!hasAsrModel()) throw IOException("安装语音识别模型失败，请检查模型文件是否完整（model.onnx 约 740MB）")
+            val modelCandidates = extracted.filter {
+                it.name.startsWith("model") && it.name.endsWith(".onnx")
+            }
+            val chosen = modelCandidates.firstOrNull { ".int8." in it.name } ?: modelCandidates.firstOrNull()
+                ?: throw IOException("压缩包中未找到 FireRedASR2 CTC 模型文件（需要 model*.onnx 与 tokens.txt）")
+            val tokens = File(staging, SpeechModels.ASR_TOKENS)
+            if (!tokens.isFile || tokens.length() < 10_000L) {
+                throw IOException("压缩包中未找到有效的 tokens.txt")
+            }
+            if (chosen.length() < 500_000_000L) {
+                val mb = chosen.length() / (1024 * 1024)
+                throw IOException("模型文件不完整（model.onnx 需要约 740MB，实际仅 ${mb}MB）")
+            }
+            if (chosen.name != SpeechModels.ASR_MODEL) {
+                val dest = File(staging, SpeechModels.ASR_MODEL)
+                dest.delete()
+                if (!chosen.renameTo(dest)) throw IOException("重命名模型文件失败，请检查存储空间")
+            }
+            staging.listFiles()?.forEach { f ->
+                if (f.isFile && f.name != SpeechModels.ASR_MODEL && f.name != SpeechModels.ASR_TOKENS) f.delete()
+            }
+            File(staging, SpeechModels.ASR_MARKER).writeText(SpeechModels.ASR_MODEL_ID, Charsets.UTF_8)
+            if (!validateAsrDir(staging)) {
+                throw IOException("安装语音识别模型失败，请检查模型文件是否完整（model.onnx 约 740MB）")
+            }
+            // 原子替换：旧模型先改名备份，替换失败则恢复，避免旧模型丢失
+            backup.deleteRecursively()
+            if (asrDir.exists()) {
+                if (!asrDir.renameTo(backup)) {
+                    if (!asrDir.deleteRecursively()) throw IOException("无法替换旧语音识别模型，请检查存储空间")
+                }
+            }
+            if (!staging.renameTo(asrDir)) {
+                if (backup.exists()) backup.renameTo(asrDir)
+                throw IOException("保存语音识别模型失败，请检查存储空间")
+            }
+            backup.deleteRecursively()
         } finally {
-            extractDir.deleteRecursively()
-            if (staging.exists()) staging.deleteRecursively()
+            staging.deleteRecursively()
+            if (backup.exists() && !asrDir.exists()) backup.renameTo(asrDir)
         }
-    }
-
-    private data class FoundAsrFiles(
-        val model: File,
-        val tokens: File,
-    )
-
-    private fun findAsrFiles(rootDir: File): FoundAsrFiles? {
-        val all = try {
-            rootDir.walkTopDown().filter { it.isFile }.toList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val candidates = all.filter { it.name.startsWith("model") && it.name.endsWith(".onnx") }
-        val model = candidates.firstOrNull { ".int8." in it.name } ?: candidates.firstOrNull() ?: return null
-        val tokens = all.firstOrNull { it.name == "tokens.txt" } ?: return null
-        return FoundAsrFiles(model, tokens)
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -358,13 +373,6 @@ class SpeechModelManager(
         if (!tmp.renameTo(dest)) {
             tmp.copyTo(dest, overwrite = true)
             tmp.delete()
-        }
-    }
-
-    private fun copyFile(src: File, dest: File) {
-        dest.parentFile?.mkdirs()
-        src.inputStream().use { input ->
-            FileOutputStream(dest).use { out -> input.copyTo(out, 256 * 1024) }
         }
     }
 

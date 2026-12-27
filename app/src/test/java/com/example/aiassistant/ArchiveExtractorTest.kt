@@ -1,6 +1,7 @@
 package com.example.aiassistant
 
 import com.example.aiassistant.util.ArchiveExtractor
+import com.example.aiassistant.util.ArchiveFormat
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
@@ -11,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -65,6 +67,102 @@ class ArchiveExtractorTest {
         assertEquals("tokens-bz2", File(dest, "nested/model/tokens.txt").readText())
         assertEquals("encoder-bz2", File(dest, "nested/model/encoder.int8.onnx").readText())
         assertFalse(File(temp.root, "escape.txt").exists())
+    }
+
+    @Test
+    fun extractSelectedOnlyAcceptedFilesFromZip() {
+        val zip = File(temp.root, "selected.zip")
+        ZipOutputStream(FileOutputStream(zip)).use { zos ->
+            fun put(name: String, content: String) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(content.toByteArray())
+                zos.closeEntry()
+            }
+            put("pkg/model.int8.onnx", "MODEL")
+            put("pkg/tokens.txt", "TOKENS")
+            put("pkg/test_wavs/0.wav", "WAV")
+            put("pkg/README.md", "DOC")
+            put("../evil.txt", "EVIL")
+            put("other/tokens.txt", "DUPLICATE-IGNORED")
+        }
+        val dest = File(temp.root, "selected-out")
+        val extracted = FileInputStream(zip).use { input ->
+            ArchiveExtractor.extractSelected(input, ArchiveFormat.ZIP, dest) { base ->
+                base == "tokens.txt" || (base.startsWith("model") && base.endsWith(".onnx"))
+            }
+        }
+        assertEquals(setOf("model.int8.onnx", "tokens.txt"), extracted.map { it.name }.toSet())
+        assertEquals("MODEL", File(dest, "model.int8.onnx").readText())
+        assertEquals("TOKENS", File(dest, "tokens.txt").readText())
+        assertFalse(File(dest, "0.wav").exists())
+        assertFalse(File(dest, "README.md").exists())
+        assertFalse(File(temp.root, "evil.txt").exists())
+    }
+
+    @Test
+    fun extractSelectedOnlyAcceptedFilesFromTarBz2() {
+        val archive = File(temp.root, "selected.tar.bz2")
+        BZip2CompressorOutputStream(FileOutputStream(archive)).use { bz ->
+            TarArchiveOutputStream(bz).use { tar ->
+                fun put(name: String, content: String) {
+                    val bytes = content.toByteArray()
+                    val entry = TarArchiveEntry(name)
+                    entry.size = bytes.size.toLong()
+                    tar.putArchiveEntry(entry)
+                    tar.write(bytes)
+                    tar.closeArchiveEntry()
+                }
+                put("nested/model/model.int8.onnx", "MODEL-BZ2")
+                put("nested/tokens.txt", "TOKENS-BZ2")
+                put("nested/test_wavs/1.wav", "WAV")
+                put("../escape.txt", "BAD")
+            }
+        }
+        val dest = File(temp.root, "selected-tar-out")
+        val extracted = FileInputStream(archive).use { input ->
+            ArchiveExtractor.extractSelected(input, ArchiveFormat.TAR_BZ2, dest) { base ->
+                base == "tokens.txt" || (base.startsWith("model") && base.endsWith(".onnx"))
+            }
+        }
+        assertEquals(setOf("model.int8.onnx", "tokens.txt"), extracted.map { it.name }.toSet())
+        assertEquals("MODEL-BZ2", File(dest, "model.int8.onnx").readText())
+        assertEquals("TOKENS-BZ2", File(dest, "tokens.txt").readText())
+        assertFalse(File(dest, "1.wav").exists())
+        assertFalse(File(temp.root, "escape.txt").exists())
+    }
+
+    @Test
+    fun archiveFormatFromNameAndHeader() {
+        assertEquals(ArchiveFormat.ZIP, ArchiveExtractor.formatFromName("a.ZIP"))
+        assertEquals(ArchiveFormat.TAR_BZ2, ArchiveExtractor.formatFromName("a.tar.bz2"))
+        assertEquals(ArchiveFormat.TAR_GZ, ArchiveExtractor.formatFromName("a.tgz"))
+        assertEquals(null, ArchiveExtractor.formatFromName("a.tar"))
+        assertEquals(ArchiveFormat.TAR_BZ2, ArchiveExtractor.formatFromHeader("BZh9".toByteArray()))
+        assertEquals(ArchiveFormat.ZIP, ArchiveExtractor.formatFromHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04)))
+        assertEquals(ArchiveFormat.TAR_GZ, ArchiveExtractor.formatFromHeader(byteArrayOf(0x1F, 0x8B.toByte(), 0x08)))
+        assertEquals(null, ArchiveExtractor.formatFromHeader(byteArrayOf(1, 2)))
+    }
+
+    @Test
+    fun extractsSelectedRealAsrArchiveIfProvided() {
+        val realPath = System.getenv("ASR_MODEL_ARCHIVE")
+        if (realPath.isNullOrBlank()) return
+        val archive = File(realPath)
+        assertTrue(archive.isFile)
+        val dest = File(temp.root, "asr-selected-real")
+        val extracted = FileInputStream(archive).use { input ->
+            ArchiveExtractor.extractSelected(input, ArchiveFormat.TAR_BZ2, dest) { base ->
+                val lower = base.lowercase()
+                lower == "tokens.txt" || (lower.startsWith("model") && lower.endsWith(".onnx"))
+            }
+        }
+        val names = extracted.map { it.name }.toSet()
+        assertTrue(names.contains("tokens.txt"))
+        assertTrue(names.any { it.startsWith("model") && it.endsWith(".onnx") })
+        assertFalse(names.any { it.endsWith(".wav") })
+        val model = dest.listFiles()?.firstOrNull { it.name.startsWith("model") && it.name.endsWith(".onnx") }
+        assertTrue(model != null && model!!.length() > 500_000_000L)
+        assertTrue(File(dest, "tokens.txt").length() >= 10_000L)
     }
 
     @Test(expected = IllegalArgumentException::class)

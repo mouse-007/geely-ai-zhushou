@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.aiassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.6"
 
         ndk {
             // 语音模型只需 64 位 ARM 手机；如需在 x86_64 模拟器上调试，请把 "x86_64" 加回来。

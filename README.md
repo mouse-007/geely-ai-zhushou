@@ -1,16 +1,21 @@
 # AI 语音助手（Android · Kotlin + Compose）
 
-一款语音优先的安卓 AI 助手：**离线语音唤醒 → 离线普通话/四川话整句识别 → OpenAI 兼容大模型 → 系统 TTS 播报 → 自动连续对话**。1.0.5 修复**车机（吉利银河 OS 等无系统文件选择器的 ROM）点击配置文件/离线模型导入立即闪退**的问题，并新增内置文件选择器与本地导入目录；1.0.4 新增**配置文件**：把全部大模型配置（多套，含默认模型选择）与高德 Web 服务 Key 保存为一份 JSON 文件，支持外部编辑后导入与导出；1.0.3 增强：**全双工语音打断、情感对话/人设、唤醒应答、其他音频播放时也能唤醒并压低媒体音量、系统顶部交互浮窗、语音点歌（QQ音乐/网易云音乐/汽水音乐）、高德多途经点导航（优先所在城市）**；同时支持实时天气（GPS/城市名，Open-Meteo 数据交给大模型回答）、自定义中文唤醒词、单会话不落库，以及文字聊天、图片理解、提示词模板与多模型切换。
+一款语音优先的安卓 AI 助手：**离线语音唤醒 → 离线普通话/四川话整句识别 → OpenAI 兼容大模型 → 系统 TTS 播报 → 自动连续对话**。1.0.6 改进**离线模型导入解压**：流式选择性解压只提取 `model*.onnx` 与 `tokens.txt` 并原子替换，显著降低车机/低存储设备的空间占用与失败率；1.0.5 修复**车机（吉利银河 OS 等无系统文件选择器的 ROM）点击配置文件/离线模型导入立即闪退**的问题，并新增内置文件选择器与本地导入目录；1.0.4 新增**配置文件**：把全部大模型配置（多套，含默认模型选择）与高德 Web 服务 Key 保存为一份 JSON 文件，支持外部编辑后导入与导出；1.0.3 增强：**全双工语音打断、情感对话/人设、唤醒应答、其他音频播放时也能唤醒并压低媒体音量、系统顶部交互浮窗、语音点歌（QQ音乐/网易云音乐/汽水音乐）、高德多途经点导航（优先所在城市）**；同时支持实时天气（GPS/城市名，Open-Meteo 数据交给大模型回答）、自定义中文唤醒词、单会话不落库，以及文字聊天、图片理解、提示词模板与多模型切换。
 
 - 应用名：AI 语音助手
 - 包名：`com.example.aiassistant`
-- 版本：1.0.5（debug 自用/测试包）
+- 版本：1.0.6（debug 自用/测试包）
 - 最低系统：Android 8.0（API 26）；APK 仅包含 `arm64-v8a`（64 位 ARM 手机）
 - 调试 APK：`dist/ai-voice-assistant-debug.apk`
 
 ### 版本变更摘要
 
-- **1.0.5（当前）**
+- **1.0.6（当前）**
+  - **模型导入/下载解压失败修复**：新增 `ArchiveExtractor.extractSelected` 流式选择性解压，直接从输入流只提取 FireRed 的 `model*.onnx` 与 `tokens.txt` 到 `filesDir/speech/asr.staging`，跳过 `test_wavs` 等文件，不再“压缩包复制 + 完整解压 + 再次复制 model”三步；导入峰值空间由约 2–3GB 降到约 800MB，下载解压也省去完整解压副本与二次复制
+  - **安全替换**：旧模型先改名为 `asr.old` 备份，staging 在同一文件系统内改名替换，失败自动恢复旧模型；解压/校验失败不会删除现有可用模型
+  - **更明确的失败提示**：解压前检查可用空间（需约 850MB，提示当前可用 MB）；校验模型大小/`tokens.txt` 完整性并提示实际大小；解压异常包装为「解压失败：原因」；不再静默失败
+  - 导入不再把整个压缩包复制到 cacheDir（直接从 `content://`/`file://` 流式读取），下载校验后直接从 `.part` 文件流式解压
+- **1.0.5**
   - **车机/无 DocumentsUI 导入闪退修复**：系统 `ACTION_OPEN_DOCUMENT` 不可用时 `launcher.launch()` 抛出 `ActivityNotFoundException` 会导致点击「导入」瞬间闪退；现所有系统文件选择器启动均安全捕获异常，并回退 `ACTION_GET_CONTENT` → 内置文件选择器；导出/图片选择同样加保护并有本地目录保存回退
   - **内置文件选择器**：配置/模型卡片新增「内置选择」；可直接浏览 App 专属导入目录、系统下载目录、内部存储、U 盘/可移动存储卷，按 `.json/.txt` 或模型压缩包后缀过滤；Android 11+ 引导授予「所有文件访问权限」，Android 8–10 申请 `READ_EXTERNAL_STORAGE`；无法授权时仍可使用 App 专属导入目录
   - **模型导入修复**：`ArchiveExtractor` 解压上限由 600MiB 提升到 1.5GiB（原上限小于 FireRedASR2 约 740MB 的 model.onnx，导致通过 App 下载/导入官方模型失败）；模型导入支持 `file://` 与 `content://`，不返回 DISPLAY_NAME 时按路径/文件头（`BZh`/`PK`/gzip）识别压缩格式；导入/下载增加 OOM 提示兜底，避免低内存车机闪退
@@ -274,7 +279,7 @@ gradlew.bat testDebugUnitTest lintDebug assembleDebug
 
 ## 8. 测试与验证结果
 
-### 8.1 JVM 单元/集成测试（全部通过，共 214 项）
+### 8.1 JVM 单元/集成测试（全部通过，共 218 项）
 
 在 `gradlew.bat testDebugUnitTest` 下通过；`lintDebug` 0 errors（9 条非阻断警告，含 Android 11+ 所有文件访问权限的 ScopedStorage 提示）。
 
@@ -282,6 +287,7 @@ gradlew.bat testDebugUnitTest lintDebug assembleDebug
 | --- | --- |
 | `AppConfigFileTest` | 多模型配置文件导出/解析往返、默认模型按 name/id 匹配与歧义回退、空模板、BOM/未知字段、HTTP 仅 localhost、逐项校验错误定位（第 N 个模型/字段）、`amapWebKey` 缺失/空/有值语义、`buildProfiles` 保留 id 与去重、密钥掩码 |
 | `ImportFileFilterTest` | 配置/模型扩展名过滤（大小写、隐藏/非法名）、压缩包后缀归一化、文件头识别（bz2/zip/gzip）、file:// 路径文件名回退、内置目录浏览器排序/过滤/错误处理 |
+| `ArchiveExtractorTest` | zip/tar.bz2 路径穿越拦截、`extractSelected` 只保留接受的文件并扁平化/去重/防穿越、压缩格式名/文件头识别；设置 `ASR_MODEL_ARCHIVE` 时用真实 FireRed 520MB 压缩包验证选择性解压（模型 >500MB、tokens ≥10KB、无 test_wavs） |
 | `VoiceSessionRulesTest` | 退出指令（含语气词）、端点静音 1.2s、最长 30s、能量/峰值/RMS、超时延后规则、识别期间续说阈值、状态文案（含 RECOGNIZING/SPEAKING notice/唤醒宽限） |
 | `BargeInGateTest` | THINKING 224ms 触发、SPEAKING 500ms、静音 TTS 回退、pre-roll 完整、抖动容错、重置 |
 | `EmotionSupportTest` | 六类情绪与 CRISIS、否定处理、标点强度、共情/安全提示、三套人设与唤醒回应、提示词拼装顺序、韵律倍率与 clamp、回声校验 |
@@ -303,6 +309,7 @@ gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ### 8.3 真机验证（OPPO PHV110，Android 15，arm64-v8a）
 
 已实测：
+- **解压失败修复（1.0.6）**：JVM 实测真实 `sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2`（520MB）经 `extractSelected` 直接流式解压到 staging 成功，只得到 `model.int8.onnx`/`model.onnx`（>500MB）与 `tokens.txt`，不产生 test_wavs 等多余文件；staging 位于 `filesDir/speech/` 同文件系统内替换；OPPO 手机与银河 OS 真机上的完整大模型解压在本次修改后未重新点选实测（用户如仍失败可根据 Snackbar 中的具体错误定位）
 - **车机导入修复（1.0.5）**：代码审查确认配置导入/模型导入/导出/图片选择全部 SAF 启动点均已捕获异常；OPPO 手机实测「内置选择」打开内置文件选择器（未授予所有文件访问权限时提示授权、仍可读取 App 专属导入目录），列出测试配置 `test-config.json` / `not-config.txt`，点选后通过 `file://` 成功读取并弹出「确认导入配置」；原有系统选择器入口未改动。模型「内置选择」的同一对话框与 `file://` 模型导入、导出本地回退由单测/代码路径覆盖，未逐一真机点选；银河 OS 真机待用户安装 1.0.5 验证（本机无车机）
 - **配置文件（1.0.4）**：设置页顶部「配置文件」卡片（仅导出文件/导入文件，无 App 内编辑）；导出 `ai-assistant-config.json`（400 字节，含全部模型 id/名称/Base URL/明文 API Key/模型名/视觉、`defaultModel`、`amapWebKey`）；导入 3 模型测试文件（其中 2 套新增、本地 http://localhost 允许、不含 `amapWebKey`）→ 确认对话框逐个展示模型、默认/视觉标记、掩码 Key、高德 Key「保持不变」→ 确认后替换为 3 个模型、默认模型切换为文件指定项、高德 Key 保留；导入非法文件（第 2 个模型 http 远程地址）→ Snackbar 精确提示「导入失败：第 2 个模型：Base URL 远程地址必须使用 HTTPS（仅 localhost / 10.0.2.2 允许 HTTP）」且现有配置不变；导入导出备份 → 恢复为原始 1 个模型与原始高德 Key；真机导出配置已存桌面
 - **Snackbar 修复**：消息置空不再取消正在显示的 Snackbar，导入错误/成功等提示正常可见
@@ -332,6 +339,7 @@ gradlew.bat testDebugUnitTest lintDebug assembleDebug
 - **压低媒体音量**：使用 `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`，由系统与播放 App 决定实际压低幅度；不响应 `CAN_DUCK` 的播放器或自带音量管理的 App 可能压低不明显；不直接修改系统音量设置（因系统 TTS 与媒体共用 STREAM_MUSIC，直接调低会同时压低助手播报）
 - **顶部浮窗**：需 `SYSTEM_ALERT_WINDOW` 特殊权限；部分 ROM 可能还需允许悬浮窗/锁屏显示；只展示当前会话文本，回待唤醒即隐藏；不显示历史长对话
 - **离线识别模型**：FireRedASR2 CTC int8 约 740MB、加载约数秒、需较高内存（实测 PSS 约 1GB），低内存机型可能被系统回收；整句识别说完后 0.5–2s 出结果且无实时字幕；只验收普通话与四川话，其他方言/英语不保证
+- **模型导入解压（1.0.6）**：解压安装至少需要约 850MB 可用空间（只解出 model+tokens 到 App 数据目录）；压缩包本身仍保留在原位置，需要车机/U 盘能放下约 520MB 压缩包；纯 Java BZip2 解压较慢（PC 上真实 520MB FireRed 包选择性解压约 1 分 19 秒，车机可能数分钟），导入期间请保持 App 在前台/屏幕常亮避免系统杀进程；若可用空间不足会明确提示当前剩余 MB
 - **车机/无系统文件选择器**：系统选择器启动失败会自动切换内置文件选择；Android 11+ 读取公共下载目录/U 盘需授予「所有文件访问权限」，若车机设置页无法授权，可把文件放入 App 专属导入目录（`Android/data/com.example.aiassistant/files/Download`，无需权限）；Android 10 及以下使用 `READ_EXTERNAL_STORAGE`；`ACTION_GET_CONTENT` 回退仅对实现了对应 Intent 的文件管理器有效；内置选择器不支持搜索/排序/多选
 - **聆听时长**：单句最长 30s（防无限占用）；超过 30s 连续独白仍会截断；短暂停顿 ≤1.2s 不会结束，识别期间继续说话会合并
 - **音乐 App 深链**：随版本可能变化，失败回退打开主界面并提示手动搜索；媒体按键控制当前活跃媒体会话，部分 App 后台可能不响应；汽水音乐无公开搜索深链时仅打开主界面
@@ -378,13 +386,14 @@ gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ## 12. 交付物与排错
 
 - 完整工程源码（本目录）
-- `dist/ai-voice-assistant-debug.apk` — 可安装 debug APK（`arm64-v8a`，版本 1.0.5）；桌面同步 `ai-voice-assistant-1.0.5-debug.apk`
+- `dist/ai-voice-assistant-debug.apk` — 可安装 debug APK（`arm64-v8a`，版本 1.0.6）；桌面同步 `ai-voice-assistant-1.0.6-debug.apk`
 - 本 README 与 `app/src/main/assets/speech/NOTICE.txt`
 
 | 现象 | 处理 |
 | --- | --- |
 | 车机（吉利银河 OS 等）点导入/导出/图片选择闪退 | 1.0.5 已修复：不再因缺少系统文件选择器闪退，自动回退内置选择器；配置/模型卡片可直接点「内置选择」。Android 11+ 点「授予所有文件访问」读取下载目录/U 盘；无法授权时把文件放到 `Android/data/com.example.aiassistant/files/Download` 后在「App 导入目录」选择 |
-| 车机模型导入提示压缩包格式错误 | 确认选择的是 `.zip/.tar.bz2/.tar.gz` 压缩包；1.0.5 支持无文件名/无扩展名的文件按文件头识别格式 |
+| 车机模型导入提示压缩包格式错误 | 确认选择的是 `.zip/.tar.bz2/.tar.gz` 压缩包；1.0.5+ 支持无文件名/无扩展名的文件按文件头识别格式 |
+| 模型导入提示「解压失败 / 存储空间不足 / 模型文件不完整」 | 确认安装的是 1.0.6+（设置 → 数据与关于查看版本）；1.0.6 只需约 850MB 可用空间且直接报告具体原因/可用空间/实际模型大小；清理空间、确认压缩包完整未截断（官方包 520,516,278 字节）后重试；解压需数分钟，请保持 App 前台 |
 | 提示「旧版识别模型」 | 设置/语音页重新下载约 740MB 新模型，或电脑下载 `sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2` 用「从本地导入」 |
 | 唤醒没反应 | 确认常驻通知仍在、电池白名单/自启动；重启后先打开一次 App；正在播放音乐时确认设置中唤醒词清晰；换更清晰的 2–5 字唤醒词 |
 | 说话中提前结束 | 已放宽为 1.2s 停顿/30s 上限并支持识别期间续说；若仍提前，可在设置调大连续聆听等待或检查环境噪声 |
