@@ -13,7 +13,8 @@ import java.util.zip.ZipInputStream
 /** 解压语音模型归档；仅接受 .zip / .tar.bz2 / .tar.gz，并防御路径穿越与超大归档。 */
 object ArchiveExtractor {
     private const val MAX_ENTRIES = 10_000
-    private const val MAX_TOTAL_BYTES = 600L * 1024L * 1024L
+    /** FireRedASR2 CTC int8 的 model.onnx 约 740MB，上限需大于解压后的模型大小。 */
+    private const val MAX_TOTAL_BYTES = 1_500L * 1024L * 1024L
 
     fun extract(archive: File, destDir: File) {
         val name = archive.name.lowercase()

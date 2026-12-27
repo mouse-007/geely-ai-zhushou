@@ -2,6 +2,7 @@ package com.example.aiassistant.ui.voice
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,8 +71,11 @@ import com.example.aiassistant.domain.model.DEFAULT_WAKE_WORD
 import com.example.aiassistant.ui.AsrOpState
 import com.example.aiassistant.ui.SettingsViewModel
 import com.example.aiassistant.ui.VoiceViewModel
+import com.example.aiassistant.ui.components.LocalFilePickerDialog
+import com.example.aiassistant.ui.components.launchImportPicker
 import com.example.aiassistant.ui.components.openOverlayPermissionSettings
 import com.example.aiassistant.ui.components.rememberOverlayPermissionGranted
+import com.example.aiassistant.util.ImportKind
 import com.example.aiassistant.voice.UserEmotion
 import com.example.aiassistant.voice.VoicePhase
 import com.example.aiassistant.voice.VoiceUiState
@@ -96,6 +100,7 @@ fun VoiceScreen(
     var showWakeSheet by remember { mutableStateOf(false) }
     var pendingEnable by remember { mutableStateOf(false) }
     var permissionNotice by remember { mutableStateOf<String?>(null) }
+    var showLocalImportPicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { voiceVm.refreshAsrFileReady() }
 
@@ -132,6 +137,18 @@ fun VoiceScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) voiceVm.importAsrModel(uri)
+    }
+    val importGetContentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) voiceVm.importAsrModel(uri)
+    }
+
+    fun launchAsrImport() {
+        launchImportPicker(openDocument = importLauncher, getContent = importGetContentLauncher) {
+            permissionNotice = "系统文件选择器不可用，已切换为内置文件选择"
+            showLocalImportPicker = true
+        }
     }
 
     fun requestEnable() {
@@ -197,7 +214,7 @@ fun VoiceScreen(
                     onOpenSettings = onOpenSettings,
                     onDownload = { voiceVm.startAsrDownload() },
                     onCancelDownload = { voiceVm.cancelAsrDownload() },
-                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    onImport = { launchAsrImport() },
                     onTestTts = { voiceVm.testTts() },
                 )
             }
@@ -349,6 +366,19 @@ fun VoiceScreen(
             voiceVm = voiceVm,
             settings = settings,
             onDismiss = { showWakeSheet = false },
+        )
+    }
+
+    if (showLocalImportPicker) {
+        LocalFilePickerDialog(
+            kind = ImportKind.ARCHIVE,
+            title = "选择语音识别模型压缩包",
+            onPick = { file ->
+                showLocalImportPicker = false
+                permissionNotice = null
+                voiceVm.importAsrModel(Uri.fromFile(file))
+            },
+            onDismiss = { showLocalImportPicker = false },
         )
     }
 }

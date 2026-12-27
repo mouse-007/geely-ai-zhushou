@@ -2,6 +2,7 @@ package com.example.aiassistant.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.aiassistant.AppContainer
@@ -24,6 +25,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 
 sealed interface ProfileTestState {
@@ -189,14 +193,32 @@ class SettingsViewModel(
         }
     }
 
+    /** 系统文件选择器不可用时的导出回退：直接写入 App 专属文档目录（无需存储权限）。 */
+    fun exportConfigToLocalFile() {
+        viewModelScope.launch {
+            try {
+                val current = repo.settings.first()
+                val text = AppConfigFileCodec.encode(current)
+                val dir = app.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+                    ?: File(app.filesDir, "exports").apply { mkdirs() }
+                val file = File(dir, "ai-assistant-config.json")
+                withContext(Dispatchers.IO) { writeFileText(file, text) }
+                toast("已保存到 ${file.absolutePath}（含明文密钥，请妥善保管）")
+            } catch (e: Exception) {
+                toast("导出失败：${e.message ?: "无法写入文件"}")
+            }
+        }
+    }
+
     fun loadConfigForImport(uri: Uri) {
         viewModelScope.launch {
-            val read = withContext(Dispatchers.IO) {
-                runCatching { readConfigText(uri) }
+            // 读取与 JSON 解析都放到 IO 线程；runCatching 同时兜底 StackOverflowError 等异常输入
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AppConfigFileCodec.decode(readConfigText(uri)) }
             }
-            read.fold(
-                onSuccess = { text ->
-                    when (val parsed = AppConfigFileCodec.decode(text)) {
+            result.fold(
+                onSuccess = { parsed ->
+                    when (parsed) {
                         is ConfigParseResult.Ok -> _importPreview.value = parsed.config
                         is ConfigParseResult.Error -> toast("导入失败：${parsed.message}")
                     }
@@ -240,7 +262,13 @@ class SettingsViewModel(
     }
 
     private fun readConfigText(uri: Uri): String {
-        val input = app.contentResolver.openInputStream(uri) ?: throw IOException("无法打开所选文件")
+        val file = if (uri.scheme == "file") uri.path?.let { File(it) } else null
+        val input = if (file != null) {
+            if (!file.isFile) throw IOException("文件不存在或不可读")
+            FileInputStream(file)
+        } else {
+            app.contentResolver.openInputStream(uri) ?: throw IOException("无法打开所选文件")
+        }
         input.use { stream ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(4096)
@@ -257,8 +285,21 @@ class SettingsViewModel(
     }
 
     private fun writeConfigText(uri: Uri, text: String) {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: throw IOException("文件路径无效")
+            writeFileText(File(path), text)
+            return
+        }
         val output = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("无法写入所选文件")
         output.use { stream ->
+            stream.write(text.toByteArray(Charsets.UTF_8))
+            stream.flush()
+        }
+    }
+
+    private fun writeFileText(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        FileOutputStream(file, false).use { stream ->
             stream.write(text.toByteArray(Charsets.UTF_8))
             stream.flush()
         }

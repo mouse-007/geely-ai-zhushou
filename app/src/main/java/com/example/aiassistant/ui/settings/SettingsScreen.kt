@@ -70,11 +70,15 @@ import com.example.aiassistant.ui.AsrOpState
 import com.example.aiassistant.ui.ProfileTestState
 import com.example.aiassistant.ui.SettingsViewModel
 import com.example.aiassistant.ui.VoiceViewModel
+import com.example.aiassistant.ui.components.LocalFilePickerDialog
 import com.example.aiassistant.ui.components.SectionCard
+import com.example.aiassistant.ui.components.launchImportPicker
+import com.example.aiassistant.ui.components.launchSafely
 import com.example.aiassistant.ui.components.openOverlayPermissionSettings
 import com.example.aiassistant.ui.components.rememberOverlayPermissionGranted
 import com.example.aiassistant.ui.voice.WakeWordSheet
 import com.example.aiassistant.util.ApiUrl
+import com.example.aiassistant.util.ImportKind
 import com.example.aiassistant.device.MusicApp
 import com.example.aiassistant.voice.PersonaCatalog
 import java.util.UUID
@@ -107,8 +111,12 @@ fun SettingsScreen(
     var deleteTemplateTarget by remember { mutableStateOf<PromptTemplate?>(null) }
     var showDeleteAsrConfirm by remember { mutableStateOf(false) }
     var showAmapKeyEditor by remember { mutableStateOf(false) }
+    var localPickerKind by remember { mutableStateOf<ImportKind?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) voiceVm.importAsrModel(uri)
+    }
+    val importGetContentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) voiceVm.importAsrModel(uri)
     }
     val exportConfigLauncher = rememberLauncherForActivityResult(
@@ -118,6 +126,34 @@ fun SettingsScreen(
     }
     val importConfigLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) settingsVm.loadConfigForImport(uri)
+    }
+    val importConfigGetContentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) settingsVm.loadConfigForImport(uri)
+    }
+
+    fun launchConfigImport() {
+        launchImportPicker(
+            openDocument = importConfigLauncher,
+            getContent = importConfigGetContentLauncher,
+            mimeTypes = arrayOf("application/json", "text/plain", "*/*"),
+        ) {
+            settingsVm.showMessage("系统文件选择器不可用，已切换为内置文件选择")
+            localPickerKind = ImportKind.CONFIG
+        }
+    }
+
+    fun launchAsrImport() {
+        launchImportPicker(openDocument = importLauncher, getContent = importGetContentLauncher) {
+            settingsVm.showMessage("系统文件选择器不可用，已切换为内置文件选择")
+            localPickerKind = ImportKind.ARCHIVE
+        }
+    }
+
+    fun launchConfigExport() {
+        if (!exportConfigLauncher.launchSafely("ai-assistant-config.json")) {
+            settingsVm.showMessage("系统文件选择器不可用，正在保存到 App 专属文档目录…")
+            settingsVm.exportConfigToLocalFile()
+        }
     }
 
     var preciseLocation by remember { mutableStateOf(hasFineLocation(context)) }
@@ -173,18 +209,23 @@ fun SettingsScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Button(
-                        onClick = { exportConfigLauncher.launch("ai-assistant-config.json") },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        onClick = { launchConfigExport() },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) { Text("导出文件", maxLines = 1) }
                     OutlinedButton(
-                        onClick = { importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        onClick = { launchConfigImport() },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) { Text("导入文件", maxLines = 1) }
+                    TextButton(
+                        onClick = { localPickerKind = ImportKind.CONFIG },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("内置选择", maxLines = 1) }
                 }
                 Text(
                     "当前 $profileCount 个模型配置 · 高德 Key ${if (current?.amapWebKey.isNullOrBlank()) "未配置" else "已配置"}",
@@ -192,7 +233,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "导入会替换现有全部模型配置并设置默认模型；文件未写 amapWebKey 时保留本机高德 Key，写空字符串则清除。导出的文件会明文包含 API Key 与高德 Key。",
+                    "导入会替换现有全部模型配置并设置默认模型；文件未写 amapWebKey 时保留本机高德 Key，写空字符串则清除。导出的文件会明文包含 API Key 与高德 Key。车机无系统文件选择器时请用「内置选择」。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -618,7 +659,8 @@ fun SettingsScreen(
                         } else {
                             TextButton(onClick = { voiceVm.startAsrDownload() }) { Text("重新下载") }
                         }
-                        TextButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("从本地导入") }
+                        TextButton(onClick = { launchAsrImport() }) { Text("从本地导入") }
+                        TextButton(onClick = { localPickerKind = ImportKind.ARCHIVE }) { Text("内置选择") }
                         if (asrFileReady || asrOutdated) {
                             TextButton(onClick = { showDeleteAsrConfirm = true }) {
                                 Text("删除模型", color = MaterialTheme.colorScheme.error)
@@ -974,6 +1016,23 @@ fun SettingsScreen(
         )
     }
 
+    localPickerKind?.let { kind ->
+        LocalFilePickerDialog(
+            kind = kind,
+            title = if (kind == ImportKind.CONFIG) "选择配置文件" else "选择语音识别模型压缩包",
+            onPick = { file ->
+                localPickerKind = null
+                val uri = Uri.fromFile(file)
+                if (kind == ImportKind.CONFIG) {
+                    settingsVm.loadConfigForImport(uri)
+                } else {
+                    voiceVm.importAsrModel(uri)
+                }
+            },
+            onDismiss = { localPickerKind = null },
+        )
+    }
+
     importConfigPreview?.let { config ->
         AlertDialog(
             onDismissRequest = { settingsVm.dismissImportPreview() },
@@ -994,11 +1053,23 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(model.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    model.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
                                 if (isDefault) Pill("默认", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                                 if (model.supportsVision) Pill("视觉", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
                             }
-                            Text("模型名：${model.modelId}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "模型名：${model.modelId}",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Text(
                                 "Base URL：${model.baseUrl}",
                                 style = MaterialTheme.typography.bodySmall,

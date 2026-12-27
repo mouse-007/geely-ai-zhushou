@@ -141,6 +141,9 @@ class VoiceViewModel(
                 _asrOp.value = AsrOpState.Idle
                 toast("已取消下载")
                 throw e
+            } catch (e: OutOfMemoryError) {
+                _asrOp.value = AsrOpState.Idle
+                toast("内存不足，语音识别模型下载/解压失败，请清理后台应用后重试")
             } catch (e: Exception) {
                 _asrOp.value = AsrOpState.Idle
                 toast("下载失败：${e.message ?: "请检查网络后重试"}")
@@ -169,6 +172,9 @@ class VoiceViewModel(
             } catch (e: CancellationException) {
                 _asrOp.value = AsrOpState.Idle
                 throw e
+            } catch (e: OutOfMemoryError) {
+                _asrOp.value = AsrOpState.Idle
+                toast("内存不足，语音识别模型导入失败，请清理后台应用或改用较小模型后重试")
             } catch (e: Exception) {
                 _asrOp.value = AsrOpState.Idle
                 toast("导入失败：${e.message ?: "压缩包无效"}")

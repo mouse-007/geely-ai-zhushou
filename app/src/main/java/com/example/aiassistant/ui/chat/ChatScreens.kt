@@ -238,7 +238,13 @@ fun ChatScreen(
                             enabled = messages.isNotEmpty(),
                             onClick = {
                                 showOverflow = false
-                                exportLauncher.launch("ai-chat-${TimeFormat.fileStamp()}.md")
+                                val launched = runCatching {
+                                    exportLauncher.launch("ai-chat-${TimeFormat.fileStamp()}.md")
+                                }.isSuccess
+                                if (!launched) {
+                                    chatVm.showMessage("系统文件选择器不可用，正在保存到 App 文档目录…")
+                                    chatVm.exportMarkdownToLocalFile()
+                                }
                             },
                         )
                         HorizontalDivider()
@@ -315,7 +321,10 @@ fun ChatScreen(
             hasProfile = profile != null,
             isStreaming = isStreaming,
             onPickImages = {
-                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                val launched = runCatching {
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }.isSuccess
+                if (!launched) chatVm.showMessage("当前系统没有可用的图片选择器")
             },
             onRemoveDraft = { chatVm.removeDraftAttachment(it) },
             onTemplate = { showTemplateSheet = true },

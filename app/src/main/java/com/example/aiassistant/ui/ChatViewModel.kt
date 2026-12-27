@@ -2,6 +2,7 @@ package com.example.aiassistant.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.aiassistant.AppContainer
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
@@ -201,6 +204,35 @@ class ChatViewModel(
         val current = session.value ?: repo.startNewSession(source = ConversationSource.TEXT)
         repo.setSessionSystemPrompt(current.id, text)
         toast(if (text.isBlank()) "已恢复使用全局系统提示词" else "已保存本会话的系统提示词")
+    }
+
+    fun showMessage(text: String) {
+        toast(text)
+    }
+
+    /** 系统文件选择器不可用时的导出回退：保存到 App 专属文档目录。 */
+    fun exportMarkdownToLocalFile() {
+        viewModelScope.launch {
+            try {
+                val md = withContext(Dispatchers.IO) { container.exportManager.currentMarkdown() }
+                if (md == null) {
+                    toast("当前没有可导出的对话")
+                    return@launch
+                }
+                val dir = app.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+                    ?: File(app.filesDir, "exports").apply { mkdirs() }
+                val file = File(dir, "ai-chat-${com.example.aiassistant.util.TimeFormat.fileStamp()}.md")
+                withContext(Dispatchers.IO) {
+                    FileOutputStream(file, false).use { out ->
+                        out.write(md.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    }
+                }
+                toast("已保存到 ${file.absolutePath}")
+            } catch (e: Exception) {
+                toast("导出失败：${e.message ?: e.javaClass.simpleName}")
+            }
+        }
     }
 
     fun exportMarkdown(uri: Uri) {

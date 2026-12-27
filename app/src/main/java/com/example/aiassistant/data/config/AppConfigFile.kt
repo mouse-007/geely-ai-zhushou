@@ -40,7 +40,9 @@ data class AppConfigFile(
     val defaultModelIndex: Int,
     val amapWebKey: String? = null,
 ) {
-    val defaultModel: ConfigModel get() = models[defaultModelIndex.coerceIn(0, models.lastIndex)]
+    val defaultModel: ConfigModel
+        get() = models.getOrNull(defaultModelIndex) ?: models.firstOrNull()
+            ?: ConfigModel(name = "", baseUrl = "", modelId = "")
 }
 
 sealed interface ConfigParseResult {

@@ -6,6 +6,7 @@ import android.os.StatFs
 import android.provider.OpenableColumns
 import com.example.aiassistant.data.remote.OpenAiClient
 import com.example.aiassistant.util.ArchiveExtractor
+import com.example.aiassistant.util.ImportFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -239,30 +240,52 @@ class SpeechModelManager(
         }
     }
 
-    /** 从用户选择的 zip / tar.bz2 压缩包导入 ASR 模型。 */
+    /** 从用户选择的 zip / tar.bz2 压缩包导入 ASR 模型（支持 content:// 与内置选择器的 file://）。 */
     suspend fun importAsrArchive(uri: Uri) {
         withContext(Dispatchers.IO) {
-            val displayName = queryDisplayName(uri) ?: "model.zip"
-            val lower = displayName.lowercase()
-            val suffix = when {
-                lower.endsWith(".zip") -> ".zip"
-                lower.endsWith(".tar.bz2") -> ".tar.bz2"
-                lower.endsWith(".tbz2") -> ".tbz2"
-                lower.endsWith(".tar.gz") -> ".tar.gz"
-                lower.endsWith(".tgz") -> ".tgz"
-                else -> throw IllegalArgumentException("仅支持 .zip、.tar.bz2、.tar.gz 模型压缩包")
-            }
+            val displayName = queryDisplayName(uri)
+            val nameSuffix = ImportFiles.archiveSuffix(displayName)
             val cache = File(context.cacheDir, "speech_models").apply { mkdirs() }
-            val temp = File(cache, "import_${System.currentTimeMillis()}$suffix")
+            val stamp = System.currentTimeMillis()
+            var temp: File? = null
             try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(temp).use { out -> input.copyTo(out, 64 * 1024) }
-                } ?: throw IOException("无法读取所选文件")
+                if (nameSuffix != null) {
+                    val file = File(cache, "import_$stamp$nameSuffix")
+                    temp = file
+                    copyUriToFile(uri, file)
+                } else {
+                    // 车机/第三方文件管理器可能不返回文件名或扩展名：按文件头识别压缩格式
+                    val probe = File(cache, "import_$stamp.tmp")
+                    temp = probe
+                    copyUriToFile(uri, probe)
+                    val detected = ImportFiles.detectArchiveSuffix(ImportFiles.readHeader(probe))
+                        ?: throw IllegalArgumentException("仅支持 .zip、.tar.bz2、.tar.gz 模型压缩包")
+                    val renamed = File(cache, "import_$stamp$detected")
+                    if (probe.renameTo(renamed)) {
+                        temp = renamed
+                    } else {
+                        throw IOException("重命名临时文件失败")
+                    }
+                }
                 installAsrFromArchive(temp)
             } finally {
-                temp.delete()
+                temp?.delete()
             }
         }
+    }
+
+    private fun copyUriToFile(uri: Uri, dest: File) {
+        if (uri.scheme == "file") {
+            val src = uri.path?.let { File(it) } ?: throw IOException("文件路径无效")
+            if (!src.isFile) throw IOException("文件不存在或不可读")
+            src.inputStream().use { input ->
+                FileOutputStream(dest).use { out -> input.copyTo(out, 64 * 1024) }
+            }
+            return
+        }
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(dest).use { out -> input.copyTo(out, 64 * 1024) }
+        } ?: throw IOException("无法读取所选文件")
     }
 
     private fun installAsrFromArchive(archive: File) {
@@ -312,13 +335,16 @@ class SpeechModelManager(
     }
 
     private fun queryDisplayName(uri: Uri): String? {
-        return try {
+        val providerName = try {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         } catch (_: Exception) {
             null
         }
+        if (!providerName.isNullOrBlank()) return providerName
+        // file:// URI 或第三方选择器不提供 DISPLAY_NAME 时，从路径/URI 末段取文件名
+        return ImportFiles.displayNameFromPath(uri.lastPathSegment ?: uri.path)
     }
 
     private fun copyAsset(assetPath: String, dest: File, force: Boolean) {

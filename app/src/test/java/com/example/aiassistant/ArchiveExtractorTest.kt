@@ -85,8 +85,10 @@ class ArchiveExtractorTest {
         ArchiveExtractor.extract(archive, dest)
         val files = dest.walkTopDown().filter { it.isFile }.map { it.name }.toSet()
         assertTrue(files.contains("tokens.txt"))
-        assertTrue(files.any { it.startsWith("encoder") && it.endsWith(".onnx") })
-        assertTrue(files.any { it.startsWith("decoder") && it.endsWith(".onnx") })
-        assertTrue(files.any { it.startsWith("joiner") && it.endsWith(".onnx") })
+        // FireRedASR2 CTC 为 model*.onnx；旧 Zipformer 模型为 encoder/decoder/joiner
+        assertTrue(files.any { it.startsWith("model") && it.endsWith(".onnx") } ||
+            (files.any { it.startsWith("encoder") && it.endsWith(".onnx") } &&
+                files.any { it.startsWith("decoder") && it.endsWith(".onnx") } &&
+                files.any { it.startsWith("joiner") && it.endsWith(".onnx") }))
     }
 }
