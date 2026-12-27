@@ -1,0 +1,38 @@
+Third-party speech components bundled in this APK
+=================================================
+
+1. sherpa-onnx (native libraries + Kotlin/Java API)
+   Project: https://github.com/k2-fsa/sherpa-onnx
+   Version: 2.0.4
+   License: Apache License 2.0 (see the upstream repository for the full text)
+
+2. sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01 (keyword spotting model)
+   Source: https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+   Upstream: https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01
+   License (per model README): Apache License 2.0
+   Bundled files: int8 encoder, fp32 decoder, int8 joiner, tokens.txt, one test wav (test_wavs/3.wav)
+   Note: this model is trained on WenetSpeech and converts Chinese wake words to pinyin (initial + final) tokens.
+
+3. silero_vad.onnx (voice activity detection model)
+   Source: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+   Upstream project: https://github.com/snakers4/silero-vad (MIT License)
+
+4. sherpa-onnx-streaming-zipformer-multi-zh-hans-int8-2023-12-13 (streaming Chinese ASR model)
+   Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-multi-zh-hans-int8-2023-12-13.tar.bz2
+   Upstream: https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12
+   License: Apache License 2.0 (icefall / sherpa-onnx model release)
+   Note: NOT bundled in the APK. The user downloads it on first use (or imports the archive locally).
+   SHA-256 of the .tar.bz2 archive: 1a6a02447bc3e7904ff285e40446ca8f368a951f0c64ae435d389a3592faaea1
+
+5. Test audio
+   asr_test.wav is DEV_T0000000000.wav from the ASR model's test_wavs directory.
+   kws_test.wav is 3.wav from the KWS model's test_wavs directory (corresponds to the keyword "文森特卡索").
+
+Other libraries (see README.md for the full list)
+------------------------------------------------
+- pinyin4j 2.5.1 (BSD)
+- Markwon 4.6.2 (Apache License 2.0)
+- OkHttp 4.12.0 (Apache License 2.0)
+- AndroidX / Jetpack Compose / Room / DataStore (Apache License 2.0)
+- kotlinx.serialization / kotlinx.coroutines (Apache License 2.0)
+- Apache Commons Compress (Apache License 2.0), XZ for Java (Public Domain / 0BSD-like)
