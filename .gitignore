@@ -9,7 +9,7 @@
 .externalNativeBuild/
 .cxx/
 *.apk
-!dist/*.apk
+# APK 作为 GitHub Release 附件发布，不再纳入版本库
 
 .kotlin/
 .zcode/
