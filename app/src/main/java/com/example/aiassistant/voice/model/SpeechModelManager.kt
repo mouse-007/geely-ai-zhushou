@@ -251,13 +251,24 @@ class SpeechModelManager(
         }
     }
 
-    /** 从用户选择的 zip / tar.bz2 压缩包导入 ASR 模型（直接流式解压，不复制整个压缩包/不生成完整解压副本）。 */
-    suspend fun importAsrArchive(uri: Uri) {
+    /**
+     * 从用户选择的 zip / tar.bz2 压缩包导入 ASR 模型（直接流式解压，不复制整个压缩包/不生成完整解压副本）。
+     * @param onProgress 已读取的压缩包比例 0..1；压缩包大小未知时为 null；在 IO 线程回调。
+     */
+    suspend fun importAsrArchive(uri: Uri, onProgress: (Float?) -> Unit = {}) {
         withContext(Dispatchers.IO) {
             root.mkdirs()
             val displayName = queryDisplayName(uri)
+            val totalBytes = queryArchiveSize(uri)
             val input = openUriStream(uri)
-            BufferedInputStream(input, 64 * 1024).use { buffered ->
+            val tracked: InputStream = if (totalBytes != null && totalBytes > 0) {
+                onProgress(0f)
+                ImportProgressInputStream(input, totalBytes, onProgress)
+            } else {
+                onProgress(null)
+                input
+            }
+            BufferedInputStream(tracked, 64 * 1024).use { buffered ->
                 val format = ArchiveExtractor.formatFromName(displayName) ?: run {
                     // 车机/第三方文件管理器可能不返回文件名或扩展名：按文件头识别压缩格式
                     buffered.mark(8)
@@ -267,7 +278,66 @@ class SpeechModelManager(
                     ArchiveExtractor.formatFromHeader(if (n > 0) header.copyOf(n) else null)
                 } ?: throw IllegalArgumentException("仅支持 .zip、.tar.bz2、.tar.gz 模型压缩包")
                 installAsrFromStream(buffered, format)
+                onProgress(1f)
             }
+        }
+    }
+
+    private fun queryArchiveSize(uri: Uri): Long? {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            return File(path).length().takeIf { it > 0 }
+        }
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 按已读取的压缩包字节数上报进度；解压库逐字节读取时也不产生明显开销。 */
+    private class ImportProgressInputStream(
+        private val delegate: InputStream,
+        private val totalBytes: Long,
+        private val onProgress: (Float) -> Unit,
+    ) : InputStream() {
+        private var bytesRead = 0L
+        private val reportStep = maxOf(totalBytes / PROGRESS_STEPS, 64L * 1024L)
+        private var nextReportAt = reportStep
+
+        private fun advance(count: Int) {
+            bytesRead += count
+            if (bytesRead >= nextReportAt) {
+                while (nextReportAt <= bytesRead) nextReportAt += reportStep
+                onProgress((bytesRead.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f))
+            }
+        }
+
+        override fun read(): Int {
+            val b = delegate.read()
+            if (b >= 0) advance(1)
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = delegate.read(b, off, len)
+            if (n > 0) advance(n)
+            return n
+        }
+
+        override fun available(): Int = delegate.available()
+
+        override fun close() = delegate.close()
+
+        private companion object {
+            const val PROGRESS_STEPS = 200L
         }
     }
 

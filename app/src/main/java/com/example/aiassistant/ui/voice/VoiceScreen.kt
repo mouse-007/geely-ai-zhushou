@@ -462,10 +462,20 @@ private fun SetupCard(
                         TextButton(onClick = onCancelDownload) { Text("取消") }
                     }
                 }
-                AsrOpState.Importing -> {
+                is AsrOpState.Importing -> {
+                    val progress = op.progress?.coerceIn(0f, 1f)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.size(10.dp))
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.size(10.dp))
+                            Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            Spacer(Modifier.size(10.dp))
+                        }
                         Text("正在导入模型压缩包…", style = MaterialTheme.typography.bodySmall)
                     }
                 }

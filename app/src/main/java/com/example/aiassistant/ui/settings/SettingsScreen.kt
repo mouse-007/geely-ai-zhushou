@@ -641,9 +641,15 @@ fun SettingsScreen(
                             TextButton(onClick = { voiceVm.cancelAsrDownload() }) { Text("取消") }
                         }
                     }
-                    AsrOpState.Importing -> {
+                    is AsrOpState.Importing -> {
+                        val p = op.progress?.coerceIn(0f, 1f)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            if (p != null) {
+                                LinearProgressIndicator(progress = { p }, modifier = Modifier.weight(1f))
+                                Text("${(p * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            }
                             Text("正在导入模型压缩包…", style = MaterialTheme.typography.bodySmall)
                         }
                     }

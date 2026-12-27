@@ -39,7 +39,8 @@ import java.util.UUID
 sealed interface AsrOpState {
     data object Idle : AsrOpState
     data class Downloading(val progress: Float) : AsrOpState
-    data object Importing : AsrOpState
+    /** progress 为压缩包已读取比例；无法获取压缩包大小时为 null（不确定进度）。 */
+    data class Importing(val progress: Float?) : AsrOpState
 }
 
 sealed interface SelfCheckUiState {
@@ -161,10 +162,12 @@ class VoiceViewModel(
             toast("正在进行其他模型操作，请稍候")
             return
         }
-        _asrOp.value = AsrOpState.Importing
+        _asrOp.value = AsrOpState.Importing(null)
         importJob = viewModelScope.launch {
             try {
-                modelManager.importAsrArchive(uri)
+                modelManager.importAsrArchive(uri) { progress ->
+                    _asrOp.value = AsrOpState.Importing(progress)
+                }
                 refreshAsrFileReady()
                 _asrOp.value = AsrOpState.Idle
                 controller.onSpeechModelsChanged()
